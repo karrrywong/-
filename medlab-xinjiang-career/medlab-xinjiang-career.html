@@ -2,7 +2,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN" data-theme="glassmorphism">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="x-content-type" content="presentation" />
 <meta name="x-presentation-version" content="1.0" />
 <meta name="x-presentation-indicator" content="deck-stage .slide" />
@@ -66,6 +66,27 @@
 .cert-list li{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-bottom:1px dashed var(--border);font-size:16px;color:var(--text-2);line-height:1.55}
 .cert-list li:last-child{border-bottom:none}
 .cert-list .yr{flex:0 0 92px;font-weight:700;color:var(--accent);font-size:15px;padding-top:2px}
+/* ---- 移动端适配 ---- */
+html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+deck-stage{touch-action:none;user-select:none;-webkit-user-select:none}
+.mob-bar{display:none;position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;
+  align-items:center;gap:8px;padding:8px 12px;border-radius:999px;
+  background:rgba(8,12,28,.78);border:1px solid rgba(255,255,255,.16);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 28px rgba(0,0,0,.45)}
+.mob-bar button{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.2);
+  background:rgba(255,255,255,.08);color:#fff;font-size:17px;line-height:1;cursor:pointer;padding:0}
+.mob-bar button:active{background:rgba(125,211,252,.35)}
+.mob-bar .pg{min-width:58px;text-align:center;color:#e8ecff;font-size:14px;font-variant-numeric:tabular-nums}
+@media (pointer:coarse){.mob-bar{display:flex}}
+.rotate-hint{display:none;position:fixed;inset:0;z-index:70;background:rgba(5,9,24,.94);color:#dfe6ff;
+  flex-direction:column;align-items:center;justify-content:center;gap:18px;font-size:17px;line-height:1.7;text-align:center;padding:0 44px}
+.rotate-hint .ph{font-size:58px;animation:rotHint 1.8s ease-in-out infinite}
+.rotate-hint button{margin-top:6px;padding:10px 26px;border-radius:999px;border:1px solid rgba(255,255,255,.25);
+  background:rgba(255,255,255,.1);color:#fff;font-size:15px;cursor:pointer}
+@keyframes rotHint{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
+@media (pointer:coarse) and (orientation:portrait){.rotate-hint{display:flex}}
+body.ignore-rotate .rotate-hint{display:none!important}
+@media (max-width:700px){.overview.open{grid-template-columns:repeat(2,1fr);padding:16px;gap:12px}}
 </style>
 </head>
 <body data-themes="glassmorphism,tokyo-night,clean-teal,aurora,blueprint" data-theme-base="./_shared/themes/">
@@ -331,6 +352,23 @@
   </section>
 
 </deck-stage>
+
+<!-- 移动端控制条（仅触摸设备显示） -->
+<div class="mob-bar" id="mobBar">
+  <button id="mobPrev" aria-label="上一页">‹</button>
+  <span class="pg" id="mobPg">1 / 15</span>
+  <button id="mobNext" aria-label="下一页">›</button>
+  <button id="mobOverview" aria-label="幻灯片概览">▦</button>
+  <button id="mobFull" aria-label="全屏">⛶</button>
+</div>
+
+<!-- 竖屏旋转提示（仅触摸设备竖屏显示） -->
+<div class="rotate-hint" id="rotateHint">
+  <div class="ph">📱</div>
+  <div>当前为竖屏模式<br>建议旋转设备至<b>横屏</b>以获得最佳演示效果</div>
+  <button id="rotOk">仍以竖屏浏览</button>
+</div>
+
 <script src="./_shared/runtime.js"></script>
 <script>
 addEventListener('DOMContentLoaded',()=>{
@@ -378,5 +416,85 @@ addEventListener('DOMContentLoaded',()=>{
   });
   window.addEventListener('resize',()=>radar.resize());
 });
+</script>
+<script>
+/* ===== 移动端操作适配 =====
+ * 1) 画布等比缩放：小屏/触摸设备将 1920×1080 画布整体 scale 至视口内居中
+ * 2) 触摸滑动翻页：左右滑动 = 上/下一页
+ * 3) 屏幕控制条：上一页 / 页码 / 下一页 / 概览 / 全屏
+ * 4) 竖屏旋转提示（可手动关闭）
+ */
+(function(){
+  'use strict';
+  var stage=document.querySelector('deck-stage');
+  if(!stage) return;
+  var coarse=window.matchMedia('(pointer:coarse)').matches;
+
+  /* --- 1) 等比缩放画布 --- */
+  function fit(){
+    if(!coarse && window.innerWidth>=900){ stage.style.cssText=''; return; }
+    var s=Math.min(window.innerWidth/1920, window.innerHeight/1080);
+    stage.style.width='1920px';
+    stage.style.height='1080px';
+    stage.style.position='fixed';
+    stage.style.left='50%';
+    stage.style.top='50%';
+    stage.style.transform='translate(-50%,-50%) scale('+s+')';
+  }
+  window.addEventListener('resize',fit);
+  window.addEventListener('orientationchange',fit);
+  fit();
+
+  /* --- 复用 runtime 的键盘导航：派发合成 keydown --- */
+  function nav(d){
+    document.dispatchEvent(new KeyboardEvent('keydown',{key:d>0?'ArrowRight':'ArrowLeft',bubbles:true}));
+  }
+
+  /* --- 2) 触摸滑动翻页 --- */
+  var tx=0,ty=0,tt=0;
+  document.addEventListener('touchstart',function(e){
+    if(e.touches.length!==1) return;
+    if(e.target.closest && e.target.closest('.overview,.notes-overlay,.mob-bar,.rotate-hint')) return;
+    tx=e.touches[0].clientX; ty=e.touches[0].clientY; tt=Date.now();
+  },{passive:true});
+  document.addEventListener('touchend',function(e){
+    if(e.target.closest && e.target.closest('.overview,.notes-overlay,.mob-bar,.rotate-hint')) return;
+    var t=e.changedTouches[0];
+    var dx=t.clientX-tx, dy=t.clientY-ty, dt=Date.now()-tt;
+    if(dt>900) return;
+    if(Math.abs(dx)>56 && Math.abs(dx)>Math.abs(dy)*1.4){ nav(dx<0?1:-1); }
+  },{passive:true});
+
+  /* --- 3) 控制条 --- */
+  var pg=document.getElementById('mobPg');
+  function syncPg(){
+    var m=/^#\/(\d+)/.exec(location.hash||'');
+    var cur=m?parseInt(m[1],10):1;
+    var total=stage.querySelectorAll('.slide').length;
+    pg.textContent=cur+' / '+total;
+  }
+  window.addEventListener('hashchange',syncPg);
+  syncPg();
+
+  document.getElementById('mobPrev').addEventListener('click',function(){ nav(-1); });
+  document.getElementById('mobNext').addEventListener('click',function(){ nav(1); });
+  document.getElementById('mobOverview').addEventListener('click',function(){
+    document.dispatchEvent(new KeyboardEvent('keydown',{key:'o',bubbles:true}));
+  });
+  var fullBtn=document.getElementById('mobFull');
+  if(document.documentElement.requestFullscreen){
+    fullBtn.addEventListener('click',function(){
+      if(document.fullscreenElement){ document.exitFullscreen(); }
+      else{ document.documentElement.requestFullscreen(); }
+    });
+  }else{
+    fullBtn.style.display='none'; /* iOS Safari 不支持任意元素全屏 */
+  }
+
+  /* --- 4) 竖屏提示关闭 --- */
+  document.getElementById('rotOk').addEventListener('click',function(){
+    document.body.classList.add('ignore-rotate');
+  });
+})();
 </script>
 </body></html>
